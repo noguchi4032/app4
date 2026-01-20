@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deadline Guard - 提出期限リマインダー</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+    </style>
+</head>
+<body class="bg-slate-50 min-h-screen p-4 md:p-8">
+
+    <div class="max-w-2xl mx-auto">
+        <!-- Header -->
+        <div class="flex flex-col sm:flex-row items-center justify-between mb-8 bg-white p-6 rounded-2xl shadow-sm border border-slate-100 gap-4">
+            <div>
+                <h1 class="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                    <span class="text-blue-600">🕒</span> Deadline Guard
+                </h1>
+                <p class="text-slate-500 text-sm mt-1">提出期限3日前を自動でお知らせ</p>
+            </div>
+            <div id="notificationStatus">
+                <button onclick="requestPermission()" class="flex items-center gap-2 bg-blue-50 text-blue-600 px-4 py-2 rounded-full text-sm font-semibold hover:bg-blue-100 transition-colors">
+                    🔔 通知を許可
+                </button>
+            </div>
+        </div>
+
+        <!-- Input Form -->
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 mb-8">
+            <form id="taskForm" class="space-y-4">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1">課題名</label>
+                        <input type="text" id="taskName" placeholder="例: レポート第一弾" required
+                            class="w-full px-4 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-slate-700 mb-1">提出期限</label>
+                        <input type="date" id="deadline" required
+                            class="w-full px-4 py-2 rounded-lg border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all">
+                    </div>
+                </div>
+                <button type="submit"
+                    class="w-full mt-4 bg-blue-600 text-white font-bold py-3 rounded-lg hover:bg-blue-700 transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-100">
+                    ➕ 課題をリストに追加
+                </button>
+            </form>
+        </div>
+
+        <!-- Task List Container -->
+        <div class="space-y-4">
+            <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2 px-2">
+                📅 課題一覧
+            </h2>
+            <div id="taskList" class="space-y-4">
+                <!-- Tasks will be injected here -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let tasks = JSON.parse(localStorage.getItem('deadline-tasks-html')) || [];
+
+        // UI Elements
+        const taskForm = document.getElementById('taskForm');
+        const taskList = document.getElementById('taskList');
+        const notificationStatus = document.getElementById('notificationStatus');
+
+        // Initialize
+        function init() {
+            updateNotificationUI();
+            renderTasks();
+            checkAndNotify();
+            // Check deadlines every hour
+            setInterval(checkAndNotify, 3600000);
+        }
+
+        // Notification Permission
+        async function requestPermission() {
+            const permission = await Notification.requestPermission();
+            updateNotificationUI();
+            if (permission === 'granted') {
+                checkAndNotify();
+            }
+        }
+
+        function updateNotificationUI() {
+            if (Notification.permission === 'granted') {
+                notificationStatus.innerHTML = `
+                    <div class="flex items-center gap-2 bg-green-50 text-green-600 px-4 py-2 rounded-full text-sm font-semibold">
+                        ✅ 通知ON
+                    </div>`;
+            }
+        }
+
+        // Add Task
+        taskForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const name = document.getElementById('taskName').value;
+            const date = document.getElementById('deadline').value;
+
+            const newTask = {
+                id: Date.now(),
+                name,
+                date,
+                notified: false
+            };
+
+            tasks.push(newTask);
+            saveAndRender();
+            taskForm.reset();
+        });
+
+        function saveAndRender() {
+            localStorage.setItem('deadline-tasks-html', JSON.stringify(tasks));
+            renderTasks();
+            checkAndNotify();
+        }
+
+        function deleteTask(id) {
+            tasks = tasks.filter(t => t.id !== id);
+            saveAndRender();
+        }
+
+        function getRemainingDays(dateStr) {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const target = new Date(dateStr);
+            target.setHours(0, 0, 0, 0);
+            
+            const diffTime = target - today;
+            return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+        }
+
+        function renderTasks() {
+            if (tasks.length === 0) {
+                taskList.innerHTML = `
+                    <div class="text-center py-12 bg-white rounded-2xl border-2 border-dashed border-slate-200">
+                        <p class="text-slate-400">登録されている課題はありません</p>
+                    </div>`;
+                return;
+            }
+
+            // Sort by date
+            const sorted = [...tasks].sort((a, b) => new Date(a.date) - new Date(b.date));
+
+            taskList.innerHTML = sorted.map(task => {
+                const daysLeft = getRemainingDays(task.date);
+                const isUrgent = daysLeft <= 3 && daysLeft >= 0;
+                const isPast = daysLeft < 0;
+
+                return `
+                    <div class="bg-white p-5 rounded-2xl shadow-sm border transition-all flex items-center justify-between group 
+                        ${isUrgent ? 'border-red-200 bg-red-50/30' : 'border-slate-100'} 
+                        ${isPast ? 'opacity-60 bg-slate-100' : ''}">
+                        <div class="flex items-center gap-4">
+                            <div class="p-3 rounded-xl ${isUrgent ? 'bg-red-100 text-red-600' : isPast ? 'bg-slate-200 text-slate-500' : 'bg-blue-50 text-blue-600'}">
+                                ${isPast ? '✔️' : isUrgent ? '⚠️' : '⏰'}
+                            </div>
+                            <div>
+                                <h3 class="font-bold ${isPast ? 'line-through text-slate-500' : 'text-slate-800'}">
+                                    ${escapeHtml(task.name)}
+                                </h3>
+                                <div class="flex items-center gap-3 mt-1">
+                                    <span class="text-xs text-slate-500 flex items-center gap-1">
+                                        📅 ${task.date}
+                                    </span>
+                                    ${daysLeft >= 0 ? `
+                                        <span class="text-xs font-bold px-2 py-0.5 rounded-full ${isUrgent ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-600'}">
+                                            あと ${daysLeft} 日
+                                        </span>
+                                    ` : `
+                                        <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-500 text-white">
+                                            期限切れ
+                                        </span>
+                                    `}
+                                </div>
+                            </div>
+                        </div>
+                        <button onclick="deleteTask(${task.id})" class="p-2 text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all">
+                            🗑️
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function checkAndNotify() {
+            if (Notification.permission !== 'granted') return;
+
+            const now = new Date();
+            now.setHours(0,0,0,0);
+            const threeDaysLater = new Date();
+            threeDaysLater.setDate(now.getDate() + 3);
+
+            let updated = false;
+            tasks.forEach(task => {
+                const targetDate = new Date(task.date);
+                targetDate.setHours(0,0,0,0);
+
+                if (targetDate <= threeDaysLater && targetDate >= now && !task.notified) {
+                    new Notification("提出期限が迫っています！", {
+                        body: `課題「${task.name}」の期限まであと3日以内です（${task.date}）`,
+                        icon: "https://cdn-icons-png.flaticon.com/512/179/179386.png"
+                    });
+                    task.notified = true;
+                    updated = true;
+                }
+            });
+
+            if (updated) {
+                localStorage.setItem('deadline-tasks-html', JSON.stringify(tasks));
+            }
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        init();
+    </script>
+</body>
+</html>
